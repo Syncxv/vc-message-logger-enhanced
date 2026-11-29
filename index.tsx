@@ -112,13 +112,16 @@ async function messageDeleteBulkHandler({ channelId, guildId, ids }: MessageDele
 
 async function messageUpdateHandler(payload: MessageUpdatePayload) {
     const cachedMessage = cacheSentMessages.get(`${payload.message.channel_id},${payload.message.id}`);
+    const existingMessage = oldGetMessage?.(payload.message.channel_id, payload.message.id) as LoggedMessage | LoggedMessageJSON | null;
+    const author = payload.message?.author ?? existingMessage?.author ?? cachedMessage?.author;
+
     if (
         shouldIgnore({
             channelId: payload.message?.channel_id,
-            guildId: payload.guildId ?? (payload as any).guild_id,
-            authorId: payload.message?.author?.id,
-            bot: (payload.message?.author as any)?.bot,
-            flags: payload.message?.flags,
+            guildId: payload.guildId ?? (payload as any).guild_id ?? existingMessage?.guildId ?? cachedMessage?.guildId,
+            authorId: author?.id,
+            bot: (author as any)?.bot ?? (existingMessage as any)?.bot,
+            flags: payload.message?.flags ?? existingMessage?.flags,
             ghostPinged: isGhostPinged(payload.message as any),
             isCachedByUs: cachedMessage?.ourCache ?? false
         })
@@ -127,12 +130,15 @@ async function messageUpdateHandler(payload: MessageUpdatePayload) {
         const message = cache.get(payload.message.id);
         if (message) {
             message.editHistory = [];
+            if (Array.isArray(message.attachments)) {
+                message.attachments = message.attachments.filter((a: any) => !a.deleted);
+            }
             cacheThing.commit(cache);
         }
-        return;//  Flogger.log("this message has been ignored", payload);
+        return; // Flogger.log("this message has been ignored", payload);
     }
 
-    let message = oldGetMessage?.(payload.message.channel_id, payload.message.id) as LoggedMessage | LoggedMessageJSON | null;
+    let message = existingMessage;
 
     if (message == null) {
         // MESSAGE_UPDATE gets dispatched when emebeds change too and content becomes null
@@ -158,6 +164,7 @@ async function messageUpdateHandler(payload: MessageUpdatePayload) {
     // Flogger.log("ADDING MESSAGE (EDITED)", message, payload);
     await addMessage(message, idb.DBMessageStatus.EDITED);
 }
+
 
 function messageCreateHandler(payload: MessageCreatePayload) {
     // we do this here because cache is limited and to save memory
